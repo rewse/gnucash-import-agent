@@ -150,6 +150,70 @@ class ImportRegressionTest(unittest.TestCase):
                     module.get_transaction_info(1, transaction),
                 )
 
+    SOMPO_DC = "Assets:JPY - Current Assets:Securities:Sompo Japan DC Securities"
+
+    def test_sompo_japan_dc_maps_tawara_funds(self):
+        topix = f"{self.SOMPO_DC}:Tawara No-Load TOPIX"
+        developed = f"{self.SOMPO_DC}:Tawara No-Load Developed Countries Stock"
+        module = self._import_script(
+            "sompo_japan_dc", extra_accounts={topix, developed}
+        )
+        for fund_name, path in (
+            ("たわらノーロード　ＴＯＰＩＸ", topix),
+            ("たわらノーロード　先進国株式", developed),
+        ):
+            with self.subTest(fund_name=fund_name):
+                tx = module.parse_transactions(
+                    f"2026/10/01\t2026/10/02\t{fund_name}\t300,000\t3.0864\t925,920\t買 ｽｲｯﾁﾝｸﾞ"
+                )[0]
+                self.assertEqual("buy", tx["side"])
+                self.assertEqual(
+                    (module.get_guid(path), None), module.get_transaction_info(1, tx)
+                )
+
+    def test_sompo_japan_dc_sell_row_reverses_signs(self):
+        fund = f"{self.SOMPO_DC}:One Japan Stock Index Fund <DC Pension>"
+        module = self._import_script(
+            "sompo_japan_dc", extra_accounts={fund, self.SOMPO_DC}
+        )
+        self.assertIsNotNone(module.SOURCE_ACCOUNT)
+        transactions = module.parse_transactions(
+            "2026/09/25\t2026/10/01\tＯｎｅ国内株式インデックス\t123,456\t7.5000\t925,920\t売 ｽｲｯﾁﾝｸﾞ"
+        )
+        self.assertEqual("sell", transactions[0]["side"])
+        output = StringIO()
+        with redirect_stdout(output):
+            module.output_sql(transactions)
+        sql = output.getvalue()
+        self.assertIn(
+            f"'{module.get_guid(fund)}', '', '', 'c', NULL, -925920, 1, -1234560000, 10000, NULL",
+            sql,
+        )
+        self.assertIn(
+            f"'{module.SOURCE_ACCOUNT}', '', '', 'c', NULL, 925920, 1, 925920, 1, NULL",
+            sql,
+        )
+        self.assertIn("'2026-10-01 00:00:01'", sql)
+
+    def test_sompo_japan_dc_rejects_unknown_transaction_type(self):
+        module = self._import_script("sompo_japan_dc")
+        stderr = StringIO()
+        with redirect_stderr(stderr), self.assertRaises(SystemExit) as raised:
+            module.parse_transactions(
+                "2026/09/25\t2026/10/01\tExample Fund\t1\t1.0\t1\t解約 ﾃｽﾄ"
+            )
+        self.assertEqual(1, raised.exception.code)
+        self.assertNotIn("解約", stderr.getvalue())
+        self.assertNotIn("Example Fund", stderr.getvalue())
+
+    def test_sompo_japan_dc_stops_when_fund_account_is_missing(self):
+        module = self._import_script("sompo_japan_dc")
+        tx = module.parse_transactions(
+            "2026/10/28\t2026/10/30\tたわらノーロード　先進国株式\t10,000\t4.9000\t49,000\t買 掛金"
+        )[0]
+        with self.assertRaisesRegex(ValueError, "missing from the account cache"):
+            module.get_transaction_info(1, tx)
+
     def test_lumine_confirmed_csv_skips_refunded_and_note_rows(self):
         module = self._import_script("lumine_card")
         raw = (

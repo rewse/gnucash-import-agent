@@ -69,6 +69,8 @@ FUND_MAP = {
     "ＤＩＡＭ国内株式インデックス": f"{DC}:One Japan Stock Index Fund <DC Pension>",
     "Ｏｎｅ国内株式インデックス": f"{DC}:One Japan Stock Index Fund <DC Pension>",
     "インデックス海外株式ヘッジなし": f"{DC}:Index Fund Global Stock NoHedge (DC)",
+    "たわらノーロード　ＴＯＰＩＸ": f"{DC}:Tawara No-Load TOPIX",
+    "たわらノーロード　先進国株式": f"{DC}:Tawara No-Load Developed Countries Stock",
 }
 
 CURRENCIES = {"JPY": "a77d4ee821e04f02bb7429e437c645e4"}
@@ -166,6 +168,18 @@ def parse_transactions(raw_data):
         parts = line.split("\t")
         check_field_count(line_number, parts, (7,))
         trade_date, settle_date, fund_name, qty, unit_price, amount, tx_type = parts[:7]
+        tx_type = tx_type.strip()
+        if tx_type.startswith("売"):
+            side = "sell"
+        elif tx_type.startswith("買"):
+            side = "buy"
+        else:
+            # The message omits the row because it comes from statement data.
+            print(
+                f"Error: line {line_number} has an unsupported transaction type.",
+                file=sys.stderr,
+            )
+            sys.exit(1)
         transactions.append(
             {
                 "date": datetime.strptime(settle_date, "%Y/%m/%d").date(),
@@ -174,7 +188,8 @@ def parse_transactions(raw_data):
                 "quantity": int(qty.replace(",", "")),
                 "unit_price": float(unit_price.replace(",", "")),
                 "amount": int(amount.replace(",", "")),
-                "tx_type": tx_type.strip(),
+                "tx_type": tx_type,
+                "side": side,
             }
         )
     return transactions
@@ -185,13 +200,16 @@ def get_transaction_info(idx, tx):
         return MANUAL_OVERRIDES[idx]
     for key, path in FUND_MAP.items():
         if key in tx["fund_name"]:
-            return get_guid(path), None
+            guid = get_guid(path)
+            if guid is None:
+                raise ValueError("Fund account is missing from the account cache.")
+            return guid, None
     raise ValueError(f"Unknown fund: {tx['fund_name']}")
 
 
 def output_review(transactions):
     print(
-        f"{'ID':<4} {'Date':<14} {'Fund':<30} {'Qty':>8} {'Price':>10} {'Amount':>10} {'Fund Account':<40}"
+        f"{'ID':<4} {'Date':<14} {'Side':<4} {'Fund':<30} {'Qty':>8} {'Price':>10} {'Amount':>10} {'Fund Account':<40}"
     )
     print("-" * 120)
     prev_date = None
@@ -206,8 +224,9 @@ def output_review(transactions):
         fund_account, _ = get_transaction_info(idx, tx)
         transfer = ACCOUNT_NAMES.get(fund_account, fund_account or "")
         amt = f"¥{tx['amount']:,}"
+        side = "Sell" if tx["side"] == "sell" else "Buy"
         print(
-            f"{idx:<4} {date_str:<14} {tx['fund_name'][:30]:<30} {tx['quantity']:>8} {tx['unit_price']:>10.4f} {amt:>10} {transfer:<40}"
+            f"{idx:<4} {date_str:<14} {side:<4} {tx['fund_name'][:30]:<30} {tx['quantity']:>8} {tx['unit_price']:>10.4f} {amt:>10} {transfer:<40}"
         )
 
 
@@ -226,8 +245,10 @@ def output_sql(transactions):
         desc_sql = (
             f"'{description.replace(chr(39), chr(39) * 2)}'" if description else "NULL"
         )
-        amount = tx["amount"]
-        qty_num = tx["quantity"] * FUND_QTY_DENOM
+        # A sell moves value from the fund back to the transfer account.
+        sign = -1 if tx["side"] == "sell" else 1
+        amount = sign * tx["amount"]
+        qty_num = sign * tx["quantity"] * FUND_QTY_DENOM
 
         print(
             "INSERT INTO transactions (guid, currency_guid, num, post_date, enter_date, description)"

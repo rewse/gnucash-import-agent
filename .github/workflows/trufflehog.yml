@@ -18,6 +18,6 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - uses: rewse/actions/trufflehog@b06697c94c0963f81fe1d00c0414548c76f93330  # v1.1.13
+      - uses: rewse/actions/trufflehog@ca60a8ca0b7b8d26b76e822164f2ad7280080ac7  # v2.0.0
         with:
           extra-args: --results=verified,unknown

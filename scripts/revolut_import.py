@@ -17,6 +17,7 @@ import unicodedata
 import uuid
 from datetime import datetime
 from pathlib import Path
+from typing import NoReturn
 
 
 # Load accounts from JSON
@@ -153,67 +154,60 @@ def parse_amount(amount_str):
     return int(float(amount_str))
 
 
+MONTH_HEADER_PATTERN = re.compile(r"(?:\d{4}年)?\d{1,2}月")
+
+# Merchant text is free-form and may contain dates, amounts, or status
+# words, so every other field is read from a fixed position at the end.
+TRANSACTION_PATTERN = re.compile(
+    r"(?P<merchant>.+?)"
+    r"(?: (?P<status>[^\s·]+) ·)?"
+    r" (?:(?P<year>\d{4})年)?(?P<month>\d{1,2})月(?P<day>\d{1,2})日"
+    r" \d{1,2}:\d{2}"
+    r" (?P<amount>[+-]?￥[\d,]+(?:\.\d+)?)"
+    r"(?: [+-]?[^\s\d+-]+[\d,]+(?:\.\d+)?)?"
+)
+
+SKIPPED_STATUSES = frozenset({"却下されました", "取り消されました", "失敗しました"})
+
+
+def fail_line(line_number, reason) -> NoReturn:
+    """Exit with an error that omits the row, which comes from statement data."""
+    print(f"Error: line {line_number} {reason}.", file=sys.stderr)
+    sys.exit(1)
+
+
 def parse_transactions(raw_data):
     """Parse RAW_DATA into transactions."""
     transactions = []
     current_year = datetime.now().year
     current_month = datetime.now().month
 
-    for line in raw_data.strip().split("\n"):
+    for line_number, line in enumerate(raw_data.strip().split("\n"), 1):
         line = line.strip()
-        if not line:
+        if not line or MONTH_HEADER_PATTERN.fullmatch(line):
             continue
 
-        # Skip failed/cancelled transactions
-        if (
-            "失敗しました" in line
-            or "取り消されました" in line
-            or "却下されました" in line
-        ):
+        match = TRANSACTION_PATTERN.fullmatch(line)
+        if not match:
+            fail_line(line_number, "does not match the Revolut transaction format")
+        status = match.group("status")
+        if status in SKIPPED_STATUSES:
             continue
+        if status is not None:
+            fail_line(line_number, "has an unknown transaction status")
 
-        # Skip month headers
-        if re.match(r"^(?:\d{4}年)?\d{1,2}月$", line):
-            continue
-
-        # Extract JPY amount
-        jpy_match = re.search(r"([+-]?￥[\d,]+(?:\.\d+)?)", line)
-        if not jpy_match:
-            continue
-
-        amount = parse_amount(jpy_match.group(1))
+        amount = parse_amount(match.group("amount"))
         if amount == 0:
             continue
 
-        # Extract date: "YYYY年M月D日" or "M月D日"
-        date = None
-        date_match = re.search(r"(\d{4})年(\d{1,2})月(\d{1,2})日", line)
-        if date_match:
-            date = datetime(
-                int(date_match.group(1)),
-                int(date_match.group(2)),
-                int(date_match.group(3)),
-            )
-            merchant = re.sub(r"\d{4}年\d{1,2}月\d{1,2}日", "", line).strip()
+        month = int(match.group("month"))
+        day = int(match.group("day"))
+        if match.group("year"):
+            year = int(match.group("year"))
         else:
-            short_date_match = re.search(r"(\d{1,2})月(\d{1,2})日", line)
-            if short_date_match:
-                month = int(short_date_match.group(1))
-                day = int(short_date_match.group(2))
-                year = current_year if month <= current_month else current_year - 1
-                date = datetime(year, month, day)
-                merchant = re.sub(r"\d{1,2}月\d{1,2}日", "", line).strip()
-            else:
-                continue
-
-        # Extract time and clean merchant name
-        time_match = re.search(r"(\d{1,2}):(\d{2})", merchant)
-        if time_match:
-            merchant = merchant[: time_match.start()].strip()
-
-        # Remove amount parts from merchant
-        merchant = re.sub(r"[+-]?￥[\d,]+(?:\.\d+)?", "", merchant).strip()
-        merchant = re.sub(r"-?\$[\d,]+(?:\.\d+)?", "", merchant).strip()
+            year = current_year if month <= current_month else current_year - 1
+        date = datetime(year, month, day)
+        merchant = match.group("merchant").strip()
 
         transactions.append(
             {

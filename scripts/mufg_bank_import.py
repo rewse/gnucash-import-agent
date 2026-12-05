@@ -207,10 +207,26 @@ def parse_amount(s):
     return int(re.sub(r"[,\s円]", "", s))
 
 
+def check_field_count(line_number, parts, expected):
+    """Exit when a row does not have one of the expected field counts.
+
+    A tab or newline inside a statement field would otherwise shift columns
+    or split the row. The error omits the row because it comes from
+    statement data.
+    """
+    if len(parts) not in expected:
+        print(
+            f"Error: line {line_number} has {len(parts)} tab-separated fields; "
+            f"expected {' or '.join(str(count) for count in expected)}.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
+
 def parse_transactions(raw_data):
     transactions = []
     year = None
-    for line in raw_data.strip().split("\n"):
+    for line_number, line in enumerate(raw_data.strip().split("\n"), 1):
         line = line.rstrip()
         if not line or line == "メモ内容":
             continue
@@ -221,6 +237,8 @@ def parse_transactions(raw_data):
         m = re.match(r"(\d{1,2})/(\d{1,2})\t", line)
         if m and year:
             parts = line.split("\t")
+            # date, withdrawal, deposit, description, balance, [memo]
+            check_field_count(line_number, parts, (5, 6))
             month, day = int(m.group(1)), int(m.group(2))
             withdrawal = parse_amount(parts[1]) if len(parts) > 1 else 0
             deposit = parse_amount(parts[2]) if len(parts) > 2 else 0

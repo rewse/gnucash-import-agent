@@ -144,9 +144,25 @@ def normalize(s):
     )
 
 
+def check_field_count(line_number, parts, expected):
+    """Exit when a row does not have one of the expected field counts.
+
+    A tab or newline inside a statement field would otherwise shift columns
+    or split the row. The error omits the row because it comes from
+    statement data.
+    """
+    if len(parts) not in expected:
+        print(
+            f"Error: line {line_number} has {len(parts)} tab-separated fields; "
+            f"expected {' or '.join(str(count) for count in expected)}.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
+
 def parse_transactions(raw_data):
     transactions = []
-    for line in raw_data.strip().split("\n"):
+    for line_number, line in enumerate(raw_data.strip().split("\n"), 1):
         line = line.rstrip()
         if not line or "ご利用分" in line or "お支払金額総合計" in line:
             continue
@@ -154,6 +170,9 @@ def parse_transactions(raw_data):
         if not m:
             continue
         parts = line.lstrip("\t").split("\t")
+        # Confirmed rows have 6 fields, 7 with remarks, or 10 with foreign
+        # currency details; unconfirmed rows have 7.
+        check_field_count(line_number, parts, (6, 7, 10))
         yy, mm, dd = int(m.group(1)), int(m.group(2)), int(m.group(3))
         year = 2000 + yy
         merchant = parts[1].strip()

@@ -155,6 +155,22 @@ def parse_confirmed(raw_data):
     return transactions
 
 
+def check_field_count(line_number, parts, expected):
+    """Exit when a row does not have one of the expected field counts.
+
+    A tab or newline inside a statement field would otherwise shift columns
+    or split the row. The error omits the row because it comes from
+    statement data.
+    """
+    if len(parts) not in expected:
+        print(
+            f"Error: line {line_number} has {len(parts)} tab-separated fields; "
+            f"expected {' or '.join(str(count) for count in expected)}.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
+
 def parse_unconfirmed(raw_data):
     """Parse unconfirmed HTML table eval format."""
     transactions = []
@@ -171,6 +187,8 @@ def parse_unconfirmed(raw_data):
             next_line = lines[i + 1]
             parts = next_line.split("\t")
             if parts and re.match(r"\d{2}/\d{2}", parts[0]):
+                # date, [masked card number], merchant, amount
+                check_field_count(i + 2, parts, (3, 4))
                 date = datetime.strptime(f"{year}/{parts[0]}", "%Y/%m/%d")
                 # Find merchant - skip card number fields
                 merchant = None

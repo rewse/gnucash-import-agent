@@ -18,7 +18,7 @@ The default period is `最近30日間`; use `期間指定` and the `tx-start-dat
 
 ## Statement Data
 
-The extracted table has `YYYY年` headers. Each transaction is a tab-separated line followed by `メモ内容`. Columns are date, withdrawal, deposit, description, balance, and optional memo controls.
+The extracted table has `YYYY年` headers. Each transaction is a tab-separated line followed by `メモ内容`. Columns are date, withdrawal, deposit, description, balance, and an optional memo; the parser stops on a transaction row with any other field count.
 
 ```text
 2025年

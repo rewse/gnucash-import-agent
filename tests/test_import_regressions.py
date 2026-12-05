@@ -518,6 +518,7 @@ class ImportRegressionTest(unittest.TestCase):
 
     def test_tab_separated_parsers_reject_unexpected_field_counts(self):
         account = "Expenses:Example Account"
+        foreign = "\t16.00\tUSD\t154.250\t01 02"
         # (source, parser, valid rows, rows with a missing or an extra field)
         cases = (
             (
@@ -530,6 +531,21 @@ class ImportRegressionTest(unittest.TestCase):
                 (
                     "2030年1月2日\tExample order\t-￥100\t￥900",
                     f"2030年1月2日\tExample order\t-￥100\t￥900\t{account}\tItem\tX",
+                ),
+            ),
+            (
+                "amazon_mastercard_gold",
+                "parse_transactions",
+                (
+                    "\t30/01/02\tExample Shop\t1,000\t１\t１\t1,000",
+                    "\t30/01/02\tExample Shop\t1,000\t１\t１\t1,000\tExample",
+                    f"\t30/01/02\tExample Shop\t1,000\t１\t１\t1,000{foreign}",
+                    "30/01/02\tExample Shop\tExample User\t1回払い\t\t30/02\t912",
+                ),
+                (
+                    "\t30/01/02\tExample Shop\t1,000\t１\t１",
+                    "\t30/01/02\tExample Shop\t1,000\t１\t１\t1,000\tExample\tX",
+                    f"\t30/01/02\tExample Shop\t1,000\t１\t１\t1,000{foreign}\tX",
                 ),
             ),
             (
@@ -554,6 +570,23 @@ class ImportRegressionTest(unittest.TestCase):
                 ("2030/01/02\tExample\t10", f"2030/01/02\tExample\t10\t{account}\tX"),
             ),
             (
+                "ana_super_flyers_gold_card",
+                "parse_transactions",
+                (
+                    "#\t30/01/02\tExample Shop\t1,000\t１\t１\t1,000",
+                    "\t30/01/02\tExample Shop\t\t\t\t1,000\tExample",
+                    "B#\t30/01/02\tExample Shop\t1,000\t１\t１\t1,000\t\t◎",
+                    f"#\t30/01/02\tExample Shop\t1,000\t１\t１\t1,000{foreign}",
+                    f"#\t30/01/02\tExample Shop\t1,000\t１\t１\t1,000{foreign}\t◎",
+                    "30/01/02\tExample Shop\tExample User\t1回払い\t\t30/02\t912",
+                ),
+                (
+                    "#\t30/01/02\tExample Shop\t1,000\t１\t１",
+                    "#\t30/01/02\tExample Shop\t1,000\t１\t１\t1,000\t\t◎\tX",
+                    f"#\t30/01/02\tExample Shop\t1,000\t１\t１\t1,000{foreign}\t◎\tX",
+                ),
+            ),
+            (
                 "bic_point",
                 "parse_transactions",
                 (f"2030/01/02\tUse\tExample\t-10\t{account}",),
@@ -563,10 +596,40 @@ class ImportRegressionTest(unittest.TestCase):
                 ),
             ),
             (
+                "docomo_smtb_net_bank",
+                "parse_transactions",
+                (
+                    "JPY\t2030/01/02\tExample\t100\t0",
+                    "JPY\t2030/01/02\tExample\t100",
+                ),
+                (
+                    "JPY\t2030/01/02\tExample",
+                    "JPY\t2030/01/02\tExample\t100\t0\tX",
+                ),
+            ),
+            (
                 "dpoint",
                 "parse_transactions",
                 ("2030/01/02\tExample\t+10",),
                 ("2030/01/02\tExample", "2030/01/02\tExample\t+10\tX"),
+            ),
+            (
+                "gold_point_card_plus",
+                "parse_transactions",
+                (
+                    # A header precedes the first row, as in the statement,
+                    # because input stripping drops a leading tab on line 1.
+                    "Example ご利用分\n\t30/01/02\tExample Shop\t1,000\t１\t１\t1,000",
+                    f"Example ご利用分\n\t30/01/02\tExample Shop\t1,000\t１\t１\t1,000{foreign}",
+                    "30/01/02\tExample Shop\tExample User\t1回払い\t\t30/02\t912",
+                    f"30/01/02\tExample Shop\tExample User\t1回払い\t\t30/02\t912{foreign}",
+                ),
+                (
+                    "\t30/01/02\tExample Shop\t1,000\t１\t１",
+                    "\t30/01/02\tExample Shop\t1,000\t１\t１\t1,000\tX",
+                    "30/01/02\tExample Shop\tExample User\t1回払い\t\t30/02",
+                    "30/01/02\tExample Shop\tExample User\t1回払い\t\t30/02\t912\tX",
+                ),
             ),
             (
                 "hapitas",
@@ -587,10 +650,52 @@ class ImportRegressionTest(unittest.TestCase):
                 ("2030/01/02\tExample\tDetail", "2030/01/02\tExample\tDetail\t+10\tX"),
             ),
             (
+                "lumine_card",
+                "parse_transactions",
+                (
+                    "2030\n01/02\t****-****-****-0000\tExample Shop\t1,000",
+                    "2030\n01/02\tExample Shop\t1,000",
+                ),
+                (
+                    "2030\n01/02\tExample Shop",
+                    "2030\n01/02\t****-****-****-0000\tExample Shop\t1,000\tX",
+                ),
+            ),
+            (
+                "luxury_card_mastercard_titanium",
+                "parse_points",
+                ("2030-01\t100",),
+                ("2030-01", "2030-01\t100\tX"),
+            ),
+            (
                 "marriott_rewards",
                 "parse_transactions",
                 (f"2030/01/02\tExample\t10\t{account}",),
                 ("2030/01/02\tExample\t10", f"2030/01/02\tExample\t10\t{account}\tX"),
+            ),
+            (
+                "mufg_bank",
+                "parse_transactions",
+                (
+                    "2030年\n1/2\t\t1,000 円\tExample\t50,000 円",
+                    "2030年\n1/2\t\t1,000 円\tExample\t50,000 円\tExample",
+                ),
+                (
+                    "1/2\t\t1,000 円\tExample",
+                    "1/2\t\t1,000 円\tExample\t50,000 円\tExample\tX",
+                ),
+            ),
+            (
+                "paypay_card_jcb",
+                "parse_transactions",
+                (
+                    "Example Shop\t2030年1月2日\t1,000",
+                    "Example Shop 2030年1月2日 1,000円",
+                ),
+                (
+                    "Example Shop\t2030年1月2日",
+                    "Example\tShop\t2030年1月2日\t1,000",
+                ),
             ),
             (
                 "ponta",
@@ -605,6 +710,18 @@ class ImportRegressionTest(unittest.TestCase):
                 (
                     "2030/01/02\tService\tDetail\t獲得\t10",
                     "2030/01/02\tService\tDetail\t獲得\t10\tExample\tX",
+                ),
+            ),
+            (
+                "sbi_shinsei_bank",
+                "parse_transactions",
+                (
+                    "JPY\t2030/01/02\tExample\t100\t0",
+                    "JPY\t2030/01/02\tExample\t100",
+                ),
+                (
+                    "JPY\t2030/01/02\tExample",
+                    "JPY\t2030/01/02\tExample\t100\t0\tX",
                 ),
             ),
             (
@@ -624,6 +741,12 @@ class ImportRegressionTest(unittest.TestCase):
                     "2030/01/02\t2030/01/03\tExample Fund\t1\t1.0\t1",
                     "2030/01/02\t2030/01/03\tExample Fund\t1\t1.0\t1\t買 掛金\tX",
                 ),
+            ),
+            (
+                "starbucks",
+                "parse_transactions",
+                ("Example\t¥1,000\t2030/01/02",),
+                ("Example\t¥1,000", "Example\t¥1,000\t2030/01/02\tX"),
             ),
             (
                 "v_point",
@@ -656,12 +779,14 @@ class ImportRegressionTest(unittest.TestCase):
             for row in invalid_rows:
                 with self.subTest(source_slug=source_slug, row=row):
                     raw = valid_rows[0] + "\n" + row + "\n"
+                    # The rejected row is the last line of the input.
+                    line_number = raw.count("\n")
                     with (
                         redirect_stderr(StringIO()) as stderr,
                         self.assertRaises(SystemExit),
                     ):
                         parse(raw)
-                    self.assertIn("line 2", stderr.getvalue())
+                    self.assertIn(f"line {line_number}", stderr.getvalue())
                     self.assertNotIn("Example", stderr.getvalue())
 
     def test_docomo_purpose_rows_use_purpose_source_and_skip_mirrors(self):

@@ -272,6 +272,116 @@ class ImportRegressionTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             module.kddi_splits(4000)
 
+    @staticmethod
+    def _revolut_rows(transactions: list[dict[str, Any]]) -> list[tuple[str, str, int]]:
+        return [
+            (tx["date"].strftime("%Y-%m-%d"), tx["merchant"], tx["amount"])
+            for tx in transactions
+        ]
+
+    def test_revolut_parses_date_and_amount_from_end_of_line(self):
+        module = self._import_script("revolut")
+        transactions = module.parse_transactions(
+            "2030年3月\n"
+            "Apple Pay経由でチャージされました 2030年3月26日 14:40 +￥30,000.00\n"
+            "Example Service 2030年3月26日 13:40 -￥6,256.00 -$39.99\n"
+            "Example Shop 2030年3月25日 9:05 -￥1,234.56 -€7.50\n"
+            "Example Refund 2030年3月24日 10:00 ￥0.00\n"
+        )
+        self.assertEqual(
+            [
+                ("2030-03-26", "Apple Pay経由でチャージされました", 30000),
+                ("2030-03-26", "Example Service", -6256),
+                ("2030-03-25", "Example Shop", -1234),
+            ],
+            self._revolut_rows(transactions),
+        )
+
+    def test_revolut_short_date_uses_month_and_day(self):
+        module = self._import_script("revolut")
+        (transaction,) = module.parse_transactions(
+            "Example Market 4月3日 15:21 -￥2,060.00 -$12.96\n"
+        )
+        self.assertEqual(
+            (4, 3, "Example Market", -2060),
+            (
+                transaction["date"].month,
+                transaction["date"].day,
+                transaction["merchant"],
+                transaction["amount"],
+            ),
+        )
+
+    def test_revolut_merchant_text_does_not_change_amount_date_or_status(self):
+        module = self._import_script("revolut")
+        transactions = module.parse_transactions(
+            "Example +￥1 Market 2030年3月26日 13:40 -￥6,256.00\n"
+            "Example 2030年1月1日 Market 2030年3月26日 13:40 -￥6,256.00\n"
+            "Example 1月1日 Market 2030年3月26日 13:40 -￥6,256.00 -$39.99\n"
+            "Example 失敗しました Market 2030年3月26日 13:40 -￥6,256.00\n"
+            "Example 12:00 Market 2030年3月26日 13:40 -￥6,256.00\n"
+            "Example -$5.00 Market 2030年3月26日 13:40 -￥6,256.00\n"
+        )
+        self.assertEqual(
+            [
+                ("2030-03-26", "Example +￥1 Market", -6256),
+                ("2030-03-26", "Example 2030年1月1日 Market", -6256),
+                ("2030-03-26", "Example 1月1日 Market", -6256),
+                ("2030-03-26", "Example 失敗しました Market", -6256),
+                ("2030-03-26", "Example 12:00 Market", -6256),
+                ("2030-03-26", "Example -$5.00 Market", -6256),
+            ],
+            self._revolut_rows(transactions),
+        )
+
+    def test_revolut_skips_rows_with_unsuccessful_status(self):
+        module = self._import_script("revolut")
+        transactions = module.parse_transactions(
+            "Apple Pay経由でチャージされました 失敗しました · 2030年3月26日 14:39 +￥30,000.00\n"
+            "Example Shop 取り消されました · 2030年3月26日 14:38 -￥500.00 -$3.00\n"
+            "Example Shop 却下されました · 3月26日 14:37 -￥500.00\n"
+            "Example Market 2030年3月26日 14:36 -￥700.00\n"
+        )
+        self.assertEqual(
+            [("2030-03-26", "Example Market", -700)],
+            self._revolut_rows(transactions),
+        )
+
+    def test_revolut_rejects_unknown_status_and_unrecognized_lines(self):
+        module = self._import_script("revolut")
+        valid = "Example Market 2030年3月26日 14:36 -￥700.00"
+        for row in (
+            "Example Shop 保留中 · 2030年3月26日 14:38 -￥500.00",
+            "Example Shop 2030年3月26日 -￥500.00",
+            "Example Shop 2030年3月26日 14:38 -￥500.00 trailing",
+            "Example Shop",
+        ):
+            with self.subTest(row=row):
+                with (
+                    redirect_stderr(StringIO()) as stderr,
+                    self.assertRaises(SystemExit),
+                ):
+                    module.parse_transactions(valid + "\n" + row + "\n")
+                self.assertIn("line 2", stderr.getvalue())
+                self.assertNotIn("Example", stderr.getvalue())
+
+    def test_luxury_merchant_text_does_not_change_date_or_amount(self):
+        module = self._import_script("luxury_card_mastercard_titanium")
+        transactions = module.parse_transactions(
+            "EXAMPLE 99.01.01 1回払い 1円 SHOP 99.08.13 1回払い 2,345円\n"
+            "EXAMPLE STORE 99.09.12 1回払い お支払い方法変更可能 321円\n"
+        )
+        self.assertEqual(
+            [
+                ("2099-08-13", "EXAMPLE 99.01.01 1回払い 1円 SHOP", -2345),
+                ("2099-09-12", "EXAMPLE STORE", -321),
+            ],
+            [
+                (tx["date"].isoformat(), tx["merchant"], tx["amount"])
+                for tx in transactions
+            ],
+        )
+
     def test_suica_parses_bus_rows(self):
         module = self._import_script("suica", self._personal_settings())
         transaction = module.parse_transactions("08/26 ﾊﾞｽ等 都電都Ｂ -210")[0]

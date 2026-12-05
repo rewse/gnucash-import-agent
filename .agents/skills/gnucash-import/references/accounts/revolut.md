@@ -31,7 +31,7 @@ Apple Pay経由でチャージされました 2030年3月26日 14:40 +￥30,000.
 Example Service 2030年3月26日 13:40 -￥6,256.00 -$39.99
 ```
 
-Dates are `YYYY年M月D日` or `M月D日`; short dates use the current year unless their month is later than the current month. The parser uses the JPY amount, accepts decimals, removes time and amount text from the merchant, and truncates JPY decimals to an integer.
+Each line is `merchant [status · ]date time JPY-amount [foreign-amount]`. The parser reads every field after the merchant from its fixed position at the end of the line, so dates, amounts, or status words inside the merchant name stay part of the merchant. Dates are `YYYY年M月D日` or `M月D日`; short dates use the current year unless their month is later than the current month. The parser uses the JPY amount, accepts decimals, and truncates JPY decimals to an integer. It stops with an error on a line that is neither a month header nor in this format, or that has an unknown status.
 
 ## Mapping
 
@@ -44,6 +44,6 @@ Dates are `YYYY年M月D日` or `M月D日`; short dates use the current year unle
 
 ## Source-specific Rules
 
-- Skip rows containing `却下されました`, `失敗しました`, or `取り消されました`, and skip a JPY amount of zero.
+- Skip rows whose status before the date is `却下されました`, `失敗しました`, or `取り消されました`, and skip a JPY amount of zero.
 - Positive JPY amounts increase Revolut; negative amounts decrease it. Ignore the displayed foreign-currency amount for GnuCash.
 - Override overseas travel rows to `Expenses:Entertainment:Travel`; the script does not infer travel from merchant text.

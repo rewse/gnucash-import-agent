@@ -365,6 +365,23 @@ class ImportRegressionTest(unittest.TestCase):
                 self.assertIn("line 2", stderr.getvalue())
                 self.assertNotIn("Example", stderr.getvalue())
 
+    def test_luxury_merchant_text_does_not_change_date_or_amount(self):
+        module = self._import_script("luxury_card_mastercard_titanium")
+        transactions = module.parse_transactions(
+            "EXAMPLE 99.01.01 1回払い 1円 SHOP 99.08.13 1回払い 2,345円\n"
+            "EXAMPLE STORE 99.09.12 1回払い お支払い方法変更可能 321円\n"
+        )
+        self.assertEqual(
+            [
+                ("2099-08-13", "EXAMPLE 99.01.01 1回払い 1円 SHOP", -2345),
+                ("2099-09-12", "EXAMPLE STORE", -321),
+            ],
+            [
+                (tx["date"].isoformat(), tx["merchant"], tx["amount"])
+                for tx in transactions
+            ],
+        )
+
     def test_suica_parses_bus_rows(self):
         module = self._import_script("suica", self._personal_settings())
         transaction = module.parse_transactions("08/26 ﾊﾞｽ等 都電都Ｂ -210")[0]

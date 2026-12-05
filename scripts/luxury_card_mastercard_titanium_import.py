@@ -186,7 +186,9 @@ def parse_transactions(raw_data):
         line = line.strip()
         if not line:
             continue
-        m = re.match(
+        # Anchor at the end so date or amount text inside the merchant name
+        # does not replace the transaction's own fields.
+        m = re.fullmatch(
             r"(.+?)(\d{2})\.(\d{2})\.(\d{2})\s*\d+回払い\s*(?:お支払い方法変更可能\s*)?([\d,]+)円",
             line,
         )

@@ -44,6 +44,15 @@ class GnuCashSkillDocsTest(unittest.TestCase):
     def test_tunnel_access_keeps_host_verification(self):
         self.assertIn("export PGHOSTADDR=127.0.0.1", self.text)
 
+    def test_post_write_check_reads_transactions(self):
+        writes = self.text.split("## Writes", 1)[1]
+        self.assertIn("LEFT JOIN transactions t ON t.guid = g.tx_guid", writes)
+        self.assertIn("deleted_guids", writes)
+
+    def test_subtree_filter_does_not_use_like_wildcards(self):
+        self.assertNotIn("LIKE :'account_path'", self.text)
+        self.assertIn("left(p.path, length(:'account_path') + 1)", self.text)
+
     def test_skill_is_self_contained(self):
         documents = [SKILL, *sorted((SKILL_DIR / "references").glob("*.md"))]
         for document in documents:

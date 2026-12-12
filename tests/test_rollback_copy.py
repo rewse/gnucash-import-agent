@@ -82,6 +82,15 @@ class RollbackCopyTest(unittest.TestCase):
     def test_line_comment_ends_at_carriage_return(self):
         self.assert_rejected("BEGIN;\n-- note\rCOMMIT;\nUPDATE t SET a = 1;\nCOMMIT;\n")
 
+    def test_rejects_commit_left_before_trailing_comment(self):
+        for sql in [
+            "BEGIN;\nUPDATE t SET a = 1;\nCOMMIT;\n-- COMMIT;\n",
+            "BEGIN;\nUPDATE t SET a = 1;\nCOMMIT; -- done, COMMIT;\n",
+            "BEGIN;\nUPDATE t SET a = 1;\nCOMMIT\n-- COMMIT;\n",
+        ]:
+            with self.subTest(sql=sql):
+                self.assert_rejected(sql)
+
     def test_literal_containing_comment_marker_is_data(self):
         sql = "BEGIN;\nUPDATE t SET d = '--';\nCOMMIT;\n"
         self.assertTrue(self.module.make_rollback(sql).endswith("ROLLBACK;\n"))

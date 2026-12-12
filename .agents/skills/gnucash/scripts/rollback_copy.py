@@ -36,6 +36,14 @@ TRANSACTION_CONTROL = frozenset(
 _DATA_OR_COMMENT = re.compile(r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|--[^\n\r]*")
 
 
+def _statement_keywords(sql: str) -> list[str]:
+    """Return the first keyword of each statement in sql, ignoring data and comments."""
+    code = _DATA_OR_COMMENT.sub(" ", sql)
+    if "'" in code or '"' in code or "$" in code:
+        raise ValueError("refusing SQL with an unterminated quote or dollar quoting")
+    return [part.split()[0].upper() for part in code.split(";") if part.strip()]
+
+
 def make_rollback(sql: str) -> str:
     """Return sql with its terminal COMMIT; replaced by ROLLBACK;.
 
@@ -43,10 +51,7 @@ def make_rollback(sql: str) -> str:
     """
     if "\\" in sql or "/*" in sql:
         raise ValueError("refusing SQL that contains a backslash or a block comment")
-    code = _DATA_OR_COMMENT.sub(" ", sql)
-    if "'" in code or '"' in code or "$" in code:
-        raise ValueError("refusing SQL with an unterminated quote or dollar quoting")
-    statements = [part.split()[0].upper() for part in code.split(";") if part.strip()]
+    statements = _statement_keywords(sql)
     if (
         len(statements) < 2
         or statements[0] != "BEGIN"
@@ -58,8 +63,13 @@ def make_rollback(sql: str) -> str:
         )
     body = sql.rstrip()
     if not body.endswith("COMMIT;"):
-        raise ValueError("SQL does not end with COMMIT;")
-    return body[: -len("COMMIT;")] + "ROLLBACK;\n"
+        raise ValueError("SQL does not end with an uppercase COMMIT;")
+    rollback = body[: -len("COMMIT;")] + "ROLLBACK;\n"
+    # The replaced text must be the real terminal statement, not a COMMIT;
+    # inside a trailing comment that leaves the real COMMIT in place.
+    if _statement_keywords(rollback) != [*statements[:-1], "ROLLBACK"]:
+        raise ValueError("the terminal COMMIT; must not be followed by a comment")
+    return rollback
 
 
 def main(argv: list[str]) -> int:

@@ -125,7 +125,7 @@ SELECT to_char(t.post_date, 'YYYY-MM') AS month, SUM(s.quantity_num::numeric / s
 FROM transactions t
 JOIN splits s ON s.tx_guid = t.guid
 JOIN path_list p ON p.guid = s.account_guid
-WHERE (p.path = :'account_path' OR p.path LIKE :'account_path' || ':%')
+WHERE (p.path = :'account_path' OR left(p.path, length(:'account_path') + 1) = :'account_path' || ':')
   AND t.post_date::date BETWEEN :'start_date' AND :'end_date'
 GROUP BY month
 ORDER BY month;
@@ -178,14 +178,26 @@ PGOPTIONS='-c standard_conforming_strings=on' \
   -f "$work_dir/change.sql"
 ```
 
-After the commit, run this through the read-only query command with `-v tx_guids='<guid>,<guid>'` listing every changed transaction. It returns a row for each transaction that is missing or unbalanced; expect no rows for updated transactions, and expect each deleted transaction to appear with no splits:
+After the commit, run these through the read-only query command. For updated transactions, pass `-v tx_guids='<guid>,<guid>'`; the query returns a row for each transaction that is missing, has no splits, or is unbalanced, so expect no rows:
 
 ```sql
-SELECT g.tx_guid, COUNT(s.guid) AS splits, SUM(s.value_num::numeric / s.value_denom) AS imbalance
+SELECT g.tx_guid, t.guid IS NOT NULL AS has_transaction, COUNT(s.guid) AS splits,
+       SUM(s.value_num::numeric / s.value_denom) AS imbalance
 FROM unnest(string_to_array(:'tx_guids', ',')) AS g(tx_guid)
+LEFT JOIN transactions t ON t.guid = g.tx_guid
 LEFT JOIN splits s ON s.tx_guid = g.tx_guid
-GROUP BY g.tx_guid
-HAVING COUNT(s.guid) = 0 OR SUM(s.value_num::numeric / s.value_denom) <> 0;
+GROUP BY g.tx_guid, t.guid
+HAVING t.guid IS NULL OR COUNT(s.guid) = 0 OR SUM(s.value_num::numeric / s.value_denom) <> 0;
+```
+
+For deleted transactions, pass `-v deleted_guids='<guid>,<guid>'` and expect no rows, which shows that neither the transaction nor any of its splits remains:
+
+```sql
+SELECT 'transaction' AS kind, guid FROM transactions
+WHERE guid = ANY (string_to_array(:'deleted_guids', ','))
+UNION ALL
+SELECT 'split', guid FROM splits
+WHERE tx_guid = ANY (string_to_array(:'deleted_guids', ','));
 ```
 
 Then show the user the changed transactions with a read-only query. Delete `$work_dir` once the checks pass.

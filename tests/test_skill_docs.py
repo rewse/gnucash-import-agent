@@ -26,6 +26,10 @@ class SkillDocsTest(unittest.TestCase):
         self.assertIn(".agents/skills/gnucash/scripts/rollback_copy.py", self.text)
         self.assertNotIn("<<'PY'", self.text)
 
+    def test_import_states_which_write_steps_apply(self):
+        self.assertIn("Step 6 does not apply to imports", self.text)
+        self.assertIn("replace step 7", self.text)
+
     def test_connection_is_not_duplicated(self):
         self.assertNotIn("truststore.pki.rds.amazonaws.com", self.text)
         self.assertNotIn("export PGHOSTADDR", self.text)

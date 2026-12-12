@@ -25,7 +25,7 @@ codex           # Codex CLI
 kiro-cli chat   # Kiro CLI
 ```
 
-Ask the agent to import a statement or add support for a financial source. The skill lives in `.agents/skills/gnucash-import/`, where Codex reads it directly; `.claude/skills/` and `.kiro/skills/` link to it for Claude Code and Kiro.
+Ask the agent to import a statement or add support for a financial source, or to look up or correct past transactions. The `gnucash-import` skill handles imports, and the `gnucash` skill handles database queries and hand-written changes. Both live in `.agents/skills/`, where Codex reads them directly; `.claude/skills/` and `.kiro/skills/` link to them for Claude Code and Kiro.
 
 Source scripts can also be run directly. Write the statement data to `raw.txt` next to the script, or point `GNUCASH_RAW_DATA` at the file, in the format documented by the matching account reference:
 

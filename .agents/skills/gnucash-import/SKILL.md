@@ -5,7 +5,7 @@ description: Import online statement data into GnuCash PostgreSQL database. Use 
 
 # GnuCash statement importer
 
-Import online financial statements into a GnuCash PostgreSQL database.
+Import online financial statements into a GnuCash PostgreSQL database. Use the [`gnucash` skill](../gnucash/SKILL.md) in this repository's `.agents/skills/gnucash/`, not a globally installed copy, for every database connection, query, and execution; this file adds the import-specific checks.
 
 ## Workflow
 
@@ -81,40 +81,7 @@ GNUCASH_IMPORT_ROOT=/path/to/gnucash-import-agent python3 "$work_dir/import.py" 
 
 ### Database connection
 
-The GnuCash database is Amazon Aurora PostgreSQL in private subnets. It is reachable over the VPN from home, and from anywhere else only through an SSH tunnel (see below). Every `psql` connection must use TLS with certificate and host name verification (`sslmode=verify-full`) against the Amazon RDS global CA bundle. libpq's default `prefer` mode silently falls back to plaintext and never verifies the server.
-
-Download the bundle once, outside the repository. It is public CA material, not a secret; download it again when AWS announces an RDS CA rotation:
-
-```bash
-install -d -m 700 "$HOME/.postgresql"
-curl --fail --silent --show-error --proto '=https' --tlsv1.2 \
-  -o "$HOME/.postgresql/rds-global-bundle.pem" \
-  https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem
-```
-
-Set `GNUCASH_DB_SSLROOTCERT` to use a bundle stored elsewhere. Before any `psql` command, set the connection variables in the same shell:
-
-```bash
-DB_HOST=$(op read "op://gnucash/n4k5eoi3jxo7ynmsfxisls7liu/server")
-DB_PORT=$(op read "op://gnucash/n4k5eoi3jxo7ynmsfxisls7liu/port")
-DB_NAME=$(op read "op://gnucash/n4k5eoi3jxo7ynmsfxisls7liu/database")
-DB_USER=$(op read "op://gnucash/n4k5eoi3jxo7ynmsfxisls7liu/username")
-export PGSSLMODE=verify-full
-export PGSSLROOTCERT="${GNUCASH_DB_SSLROOTCERT:-$HOME/.postgresql/rds-global-bundle.pem}"
-test -s "$PGSSLROOTCERT" || { echo "Missing RDS CA bundle: $PGSSLROOTCERT" >&2; false; }
-```
-
-A later command can run in a new shell that lacks these exports, and psql then connects with `prefer` without any warning. Set `PGSSLMODE` and `PGSSLROOTCERT` inline on every `psql` command as well, as the examples below do.
-
-`verify-full` checks that the host name matches the server certificate, so `op://gnucash/n4k5eoi3jxo7ynmsfxisls7liu/server` must hold the Aurora endpoint DNS name ending in `.rds.amazonaws.com`, not an IP address or a private alias. When verification fails, stop and report the error. Never lower `sslmode` or unset `PGSSLROOTCERT` to work around it.
-
-Away from home, forward a local port to the database through an SSH host that can reach it, and keep the tunnel open while psql runs. Leave `DB_HOST` as the endpoint name so `verify-full` still checks the certificate against it, set `DB_PORT` to the forwarded local port, and point libpq at the tunnel in the same shell:
-
-```bash
-export PGHOSTADDR=127.0.0.1
-```
-
-libpq connects to `PGHOSTADDR` and verifies the certificate against the host name given with `-h`. A shell without `PGHOSTADDR` tries the endpoint directly and fails to connect, so export it again rather than changing `DB_HOST`.
+Connect, query, and execute SQL as the [`gnucash` skill](../gnucash/SKILL.md) describes, using its copy in this repository at `.agents/skills/gnucash/`, not a globally installed one, so the import runs the steps that match this checkout. Follow its [Database connection](../gnucash/SKILL.md#database-connection) section before any `psql` command, and run every lookup in this file through its read-only command in [Queries](../gnucash/SKILL.md#queries).
 
 ### SQL validation and execution
 
@@ -133,59 +100,15 @@ When a source reference explicitly requires verified counterparty splits to rema
 
 Immediately before execution, rerun row-level duplicate detection against the live database. Confirm that every referenced account exists and that the expected currency GUID has the source reference's namespace and mnemonic. Query both `transactions` and `splits` to confirm that every generated GUID has zero matches. A prior check or a matching statement total is not sufficient.
 
-Use the connection settings from [Database connection](#database-connection) for every command below. Test the exact inspected SQL against the target database with only its terminal `COMMIT;` changed to `ROLLBACK;`. Create the rollback copy inside `work_dir` and require psql to stop on the first error. The helper refuses a file unless it is exactly one `BEGIN;` ... `COMMIT;` block with no other transaction control (`ABORT`, `BEGIN`, `COMMIT`, `END`, `PREPARE`, `RELEASE`, `ROLLBACK`, `SAVEPOINT`, `START`) at the start of any statement, because an inner `COMMIT` would make the trial permanent. It also refuses backslashes, which psql runs as meta-commands such as `\!`, block comments, and dollar quoting, which would hide statements from the check. Use the same helper for the separate UPDATE/DELETE correction file:
+Then run the rollback trial and execute the file with the commands in the `gnucash` skill's [Writes](../gnucash/SKILL.md#writes) section, substituting `import.sql` for `change.sql`. Create the rollback copy from the repository root with that skill's helper:
 
 ```bash
-python3 -I - "$work_dir/import.sql" "$work_dir/rollback.sql" <<'PY'
-from pathlib import Path
-import re
-import sys
-
-source, destination = map(Path, sys.argv[1:])
-sql = source.read_text(encoding="utf-8")
-# psql runs backslash meta-commands such as \! from -f files.
-if "\\" in sql or "/*" in sql:
-    raise SystemExit("refusing SQL that contains a backslash or a block comment")
-# Scan literals, quoted identifiers, and line comments left to right so a
-# quote inside a comment, or "--" inside a literal, cannot hide a statement.
-# PostgreSQL ends a line comment at CR or LF.
-code = re.sub(r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|--[^\n\r]*", " ", sql)
-if "'" in code or '"' in code or "$" in code:
-    raise SystemExit("refusing SQL with an unterminated quote or dollar quoting")
-statements = [part.split()[0].upper() for part in code.split(";") if part.strip()]
-control = {"ABORT", "BEGIN", "COMMIT", "END", "PREPARE", "RELEASE", "ROLLBACK", "SAVEPOINT", "START"}
-if (
-    len(statements) < 2
-    or statements[0] != "BEGIN"
-    or statements[-1] != "COMMIT"
-    or any(keyword in control for keyword in statements[1:-1])
-):
-    raise SystemExit("SQL must be one BEGIN; ... COMMIT; block with no other transaction control")
-body = sql.rstrip()
-if not body.endswith("COMMIT;"):
-    raise SystemExit("SQL does not end with COMMIT;")
-destination.write_text(body[: -len("COMMIT;")] + "ROLLBACK;\n", encoding="utf-8")
-PY
-
-PGOPTIONS='-c standard_conforming_strings=on' \
-  PGSSLMODE=verify-full PGSSLROOTCERT="${GNUCASH_DB_SSLROOTCERT:-$HOME/.postgresql/rds-global-bundle.pem}" \
-  PGPASSWORD="$(op read "op://gnucash/n4k5eoi3jxo7ynmsfxisls7liu/password")" psql -X -v ON_ERROR_STOP=1 \
-  -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" \
-  -f "$work_dir/rollback.sql"
+python3 -I .agents/skills/gnucash/scripts/rollback_copy.py "$work_dir/import.sql" "$work_dir/rollback.sql"
 ```
 
-Read the database password with `op read` in the same command that runs `psql`, as above. Never export it, assign it to a shell variable, or pass it to an import script, because exported variables are inherited by every later command in the session.
+The review and approval of the import replace that section's steps 1 to 4. Execute `import.sql` only after its rollback trial succeeds. Use the same helper and commands for the separate UPDATE/DELETE correction file described in [Existing unverified transactions](#existing-unverified-transactions).
 
-Execute the inspected `import.sql` with the same `PGOPTIONS`, `ON_ERROR_STOP=1`, and `standard_conforming_strings=on` only after the rollback trial succeeds:
-
-```bash
-PGOPTIONS='-c standard_conforming_strings=on' \
-  PGSSLMODE=verify-full PGSSLROOTCERT="${GNUCASH_DB_SSLROOTCERT:-$HOME/.postgresql/rds-global-bundle.pem}" \
-  PGPASSWORD="$(op read "op://gnucash/n4k5eoi3jxo7ynmsfxisls7liu/password")" psql -X -v ON_ERROR_STOP=1 \
-  -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" \
-  -f "$work_dir/import.sql"
-```
-Execute each validated SQL file separately when one approved import run has multiple SQL files. Run `validate_sql.py`, the rollback trial, and the `psql -f` command above on each file in turn, so every file commits in its own `BEGIN`/`COMMIT` block exactly as validated. Never concatenate SQL files, strip their `BEGIN;` or `COMMIT;` lines, or otherwise edit a validated file before execution, because the edited result has not passed validation. If a file fails, its own transaction rolls back, but the files executed before it stay committed. Stop, run the post-commit checks below on the committed files, and report which files committed and which did not. Do not re-run a committed file. Roll forward by fixing and regenerating only the failed source's SQL, then validate it, repeat the rollback trial, and execute it. If the user wants a committed file undone instead, ask before changing anything, because its splits are cleared and the [Safety Rules](#safety-rules) forbid deleting them.
+Execute each validated SQL file separately when one approved import run has multiple SQL files. Run `validate_sql.py`, the rollback trial, and the execution on each file in turn, so every file commits in its own `BEGIN`/`COMMIT` block exactly as validated. Never concatenate SQL files, strip their `BEGIN;` or `COMMIT;` lines, or otherwise edit a validated file before execution, because the edited result has not passed validation. If a file fails, its own transaction rolls back, but the files executed before it stay committed. Stop, run the post-commit checks below on the committed files, and report which files committed and which did not. Do not re-run a committed file. Roll forward by fixing and regenerating only the failed source's SQL, then validate it, repeat the rollback trial, and execute it. If the user wants a committed file undone instead, ask before changing anything, because its splits are cleared and the [Safety Rules](#safety-rules) forbid deleting them.
 
 After commit, query by the generated transaction GUIDs and verify the exact expected transaction and split counts, every imported split has its expected `reconcile_state` (`c` by default, with only documented source-specific counterparty exceptions), every transaction balances using rational `value_num / value_denom`, and all expected source and transfer account mappings are present. Keep the SQL and logs in the owner-only `work_dir` until post-checks pass. Then delete them, or move required audit artifacts to an owner-only location. Never write database passwords to an artifact or log.
 
@@ -208,7 +131,7 @@ DB_USER=$(op read "op://gnucash/n4k5eoi3jxo7ynmsfxisls7liu/username")
 export PGSSLMODE=verify-full
 export PGSSLROOTCERT="${GNUCASH_DB_SSLROOTCERT:-$HOME/.postgresql/rds-global-bundle.pem}"
 test -s "$PGSSLROOTCERT"
-PGSSLMODE=verify-full PGSSLROOTCERT="$PGSSLROOTCERT" PGPASSWORD=$(op read "op://gnucash/n4k5eoi3jxo7ynmsfxisls7liu/password") psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" -t -A -c "
+PGOPTIONS='-c default_transaction_read_only=on' PGSSLMODE=verify-full PGSSLROOTCERT="$PGSSLROOTCERT" PGPASSWORD=$(op read "op://gnucash/n4k5eoi3jxo7ynmsfxisls7liu/password") psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" -t -A -c "
 WITH RECURSIVE path_list AS (
    SELECT guid, parent_guid, name, name::text AS path, hidden, placeholder FROM accounts WHERE parent_guid IS NULL
    UNION ALL
@@ -246,10 +169,11 @@ The source account may already hold `n` transactions created by GnuCash schedule
 
 List every update and deletion in the review. Put them in a separate SQL file from the inserts, because `validate_sql.py` accepts only inserts. Guard each statement with `reconcile_state = 'n'` and a GUID, require the rollback trial to report no `UPDATE 0` or `DELETE 0`, and after commit confirm that no `n` split remains in the updated transactions and that each still balances.
 
-Pass query values as psql variables and feed the SQL through a quoted heredoc, so psql quotes each value with `:'name'` and the shell does not expand anything inside the query. Never paste statement text or account names into the SQL itself. Use the connection settings from [Database connection](#database-connection):
+Pass query values as psql variables and feed the SQL through a quoted heredoc, as the `gnucash` skill's [Queries](../gnucash/SKILL.md#queries) section describes. Never paste statement text or account names into the SQL itself. For example:
 
 ```bash
-PGSSLMODE=verify-full PGSSLROOTCERT="${GNUCASH_DB_SSLROOTCERT:-$HOME/.postgresql/rds-global-bundle.pem}" \
+PGOPTIONS='-c default_transaction_read_only=on' \
+  PGSSLMODE=verify-full PGSSLROOTCERT="${GNUCASH_DB_SSLROOTCERT:-$HOME/.postgresql/rds-global-bundle.pem}" \
   PGPASSWORD="$(op read "op://gnucash/n4k5eoi3jxo7ynmsfxisls7liu/password")" psql -X -v ON_ERROR_STOP=1 \
   -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" \
   -v account_name='Example Account' -v start_date='2099-01-01' -v end_date='2099-01-31' <<'SQL'
@@ -262,8 +186,6 @@ WHERE a.name = :'account_name'
 ORDER BY t.post_date, t.guid;
 SQL
 ```
-
-psql does not substitute variables in a `-c` string, so always use standard input or `-f` for these queries. Quote each `-v` value in single quotes on the command line; if a value contains a single quote, write it as `'\''`.
 
 ## Credit Cards
 
@@ -318,7 +240,7 @@ The source catalog is the set of files in [`references/accounts/`](references/ac
 
 ## References
 
-- Read [`references/gnucash-schema.md`](references/gnucash-schema.md) when generating or reviewing SQL.
+- Read the `gnucash` skill's [`references/schema.md`](../gnucash/references/schema.md) when generating or reviewing SQL.
 - Read [`references/fixed-assets.md`](references/fixed-assets.md) when a transaction may acquire, revalue, or dispose of a fixed asset.
 - Read [`references/email-lookup.md`](references/email-lookup.md) only when a source reference requires email details.
 - Read [`references/personal.example.json`](references/personal.example.json) for the tracked personal-settings schema. Store real values only in ignored `references/personal.json`.

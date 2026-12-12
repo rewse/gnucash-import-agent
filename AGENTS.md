@@ -1,6 +1,6 @@
 # Project Guidelines
 
-This repository provides an agent skill and source-specific Python scripts for importing online financial statements into a GnuCash PostgreSQL database. Load the `gnucash-import` skill and follow it for imports, transaction review, duplicate detection, account mapping, database operations, and adding a source.
+This repository provides agent skills and source-specific Python scripts for importing online financial statements into a GnuCash PostgreSQL database. Load the `gnucash-import` skill and follow it for imports, transaction review, duplicate detection, account mapping, and adding a source. The `gnucash` skill covers database connections, queries, hand-written changes, and the SQL execution steps that imports use.
 
 ## Technology
 
@@ -10,7 +10,8 @@ This repository provides an agent skill and source-specific Python scripts for i
 
 ## Conventions
 
-- Edit the skill only under `.agents/skills/gnucash-import/`. `.claude/skills/gnucash-import` and `.kiro/skills/gnucash-import` are symlinks to it; do not replace them with copies.
+- Edit the skills only under `.agents/skills/gnucash/` and `.agents/skills/gnucash-import/`. The matching directories under `.claude/skills/` and `.kiro/skills/` are symlinks to them; do not replace them with copies.
+- Keep the `gnucash` skill self-contained: it is also installed on its own outside this repository, so its documents and scripts must not refer to `gnucash-import` or to paths outside `.agents/skills/gnucash/`.
 - Keep one import script in `scripts/` and one account reference in `.agents/skills/gnucash-import/references/accounts/` for each supported source. Name scripts with snake_case and references with kebab-case, for example `scripts/amazon_gc_import.py` and `references/accounts/amazon-gc.md`.
 - Support `review` and `sql` commands in every import script.
 - Keep import scripts runnable after copying them to the run's temporary directory; resolve repository resources through the `GNUCASH_IMPORT_ROOT` and `PROJECT_ROOT` pattern used by the script template.
@@ -32,6 +33,6 @@ This repository provides an agent skill and source-specific Python scripts for i
 
 - Before pushing, run `uvx --with pre-commit-uv==4.3.0 pre-commit@4.6.2 run --all-files` and `python3 -m unittest discover -s tests`, and commit any files the hooks reformat. Stage new files first, because `--all-files` skips untracked files. CI runs the same hooks and tests, and `core.hooksPath` points at git-defender, so `pre-commit install` cannot run them at commit time.
 - Run `python3 -m unittest discover -s tests -v` after changing import behavior.
-- Run `python3 -m compileall -q scripts .agents/skills/gnucash-import/scripts` after changing Python files.
-- Run `basedpyright scripts .agents/skills/gnucash-import/scripts` and require zero errors. Existing warnings need not be resolved unless they relate to the change.
+- Run `python3 -m compileall -q scripts .agents/skills/gnucash-import/scripts .agents/skills/gnucash/scripts` after changing Python files.
+- Run `basedpyright scripts .agents/skills/gnucash-import/scripts .agents/skills/gnucash/scripts` and require zero errors. Existing warnings need not be resolved unless they relate to the change.
 - Run `git diff --check` before finishing.

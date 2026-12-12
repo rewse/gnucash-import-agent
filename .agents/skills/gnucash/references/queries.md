@@ -60,17 +60,19 @@ ORDER BY t.post_date, t.guid, p.path;
 
 Quantities are in each account's own commodity. Do not add quantities from accounts with different commodities, and do not sum `value_num` across transactions with different currencies; the path list shows each account's commodity. Expense totals are positive and income totals are negative, following GnuCash's sign convention.
 
-Total an account and its subaccounts by month, for spending or income trends (`-v account_path`, `-v start_date`, `-v end_date`):
+Total an account and its subaccounts by month and commodity, for spending or income trends (`-v account_path`, `-v start_date`, `-v end_date`). Report each commodity's total separately; a subtree can mix, for example, JPY and USD accounts:
 
 ```sql
-SELECT to_char(t.post_date, 'YYYY-MM') AS month, SUM(s.quantity_num::numeric / s.quantity_denom) AS total
+SELECT to_char(t.post_date, 'YYYY-MM') AS month, cm.namespace, cm.mnemonic,
+       SUM(s.quantity_num::numeric / s.quantity_denom) AS total
 FROM transactions t
 JOIN splits s ON s.tx_guid = t.guid
 JOIN path_list p ON p.guid = s.account_guid
+LEFT JOIN commodities cm ON cm.guid = p.commodity_guid
 WHERE (p.path = :'account_path' OR left(p.path, length(:'account_path') + 1) = :'account_path' || ':')
   AND t.post_date::date BETWEEN :'start_date' AND :'end_date'
-GROUP BY month
-ORDER BY month;
+GROUP BY month, cm.namespace, cm.mnemonic
+ORDER BY month, cm.namespace, cm.mnemonic;
 ```
 
 Show an account's balance as of a date (`-v account_path`, `-v end_date`):

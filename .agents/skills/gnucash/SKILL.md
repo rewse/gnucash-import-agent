@@ -80,8 +80,18 @@ Change data only with a SQL file that the user has approved, after a rollback tr
 1. Identify the target rows by GUID with a read-only query, and show the user the current transaction and all of its splits.
 2. Create an owner-only work directory with `work_dir=$(mktemp -d /tmp/gnucash.XXXXXX)`, and write the SQL to `$work_dir/change.sql` with a file-writing tool, not with `echo`, `printf`, or a heredoc. The file is exactly one `BEGIN;` ... `COMMIT;` block.
 3. Guard every `UPDATE` and `DELETE` with the target GUID and with the `reconcile_state` read in step 1, so a row that changed since then is not touched. Keep each transaction balanced: change a split's `value` together with its `quantity`, and change the counterpart split in the same file. Delete a transaction's splits before the transaction.
+   Write each `UPDATE` and `DELETE` so that it fails when it touches a different number of rows than intended. PostgreSQL reports `UPDATE 0` as success, so without this a guard that no longer matches leaves its counterpart change to commit alone. Divide by zero unless the count matches; the error stops psql before `COMMIT`, and the whole block rolls back:
+
+   ```sql
+   WITH changed AS (
+     UPDATE splits SET reconcile_state = 'c'
+     WHERE guid = '<split-guid>' AND reconcile_state = 'n'
+     RETURNING 1
+   )
+   SELECT 1 / (CASE WHEN COUNT(*) = 1 THEN 1 ELSE 0 END) FROM changed;
+   ```
 4. Show the user the complete SQL and say what it changes.
-5. Run the rollback trial below. Confirm that no statement reports `UPDATE 0` or `DELETE 0`, and that each count matches the intended rows.
+5. Run the rollback trial below. Confirm that it ends with `ROLLBACK` and reports no error.
 6. Execute the file only after the user approves the trial result.
 7. Verify the result with the post-write query below.
 
@@ -107,16 +117,17 @@ PGOPTIONS='-c standard_conforming_strings=on' \
   -f "$work_dir/change.sql"
 ```
 
-After the commit, run these through the read-only query command. For updated transactions, pass `-v tx_guids='<guid>,<guid>'`; the query returns a row for each transaction that is missing, has no splits, or is unbalanced, so expect no rows:
+After the commit, run these through the read-only query command. For updated transactions, pass `-v tx_guids='<guid>,<guid>'`; the query returns a row for each transaction that is missing, has no splits, or does not balance, so expect no rows. It compares numerators exactly instead of summing rounded divisions. A transaction whose splits use different value denominators also returns a row; check it by hand with exact fractions:
 
 ```sql
 SELECT g.tx_guid, t.guid IS NOT NULL AS has_transaction, COUNT(s.guid) AS splits,
-       SUM(s.value_num::numeric / s.value_denom) AS imbalance
+       SUM(s.value_num) AS value_num_sum, array_agg(DISTINCT s.value_denom) AS value_denoms
 FROM unnest(string_to_array(:'tx_guids', ',')) AS g(tx_guid)
 LEFT JOIN transactions t ON t.guid = g.tx_guid
 LEFT JOIN splits s ON s.tx_guid = g.tx_guid
 GROUP BY g.tx_guid, t.guid
-HAVING t.guid IS NULL OR COUNT(s.guid) = 0 OR SUM(s.value_num::numeric / s.value_denom) <> 0;
+HAVING t.guid IS NULL OR COUNT(s.guid) = 0
+    OR COUNT(DISTINCT s.value_denom) > 1 OR SUM(s.value_num) <> 0;
 ```
 
 For deleted transactions, pass `-v deleted_guids='<guid>,<guid>'` and expect no rows, which shows that neither the transaction nor any of its splits remains:

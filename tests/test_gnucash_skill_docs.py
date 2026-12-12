@@ -54,6 +54,20 @@ class GnuCashSkillDocsTest(unittest.TestCase):
         self.assertNotIn("LIKE :'account_path'", queries)
         self.assertIn("left(p.path, length(:'account_path') + 1)", queries)
 
+    def test_monthly_totals_are_split_by_commodity(self):
+        queries = (SKILL_DIR / "references/queries.md").read_text(encoding="utf-8")
+        self.assertIn("GROUP BY month, cm.namespace, cm.mnemonic", queries)
+
+    def test_writes_assert_row_counts_inside_the_transaction(self):
+        writes = self.text.split("## Writes", 1)[1]
+        self.assertIn("RETURNING 1", writes)
+        self.assertIn("1 / (CASE WHEN COUNT(*) =", writes)
+
+    def test_post_write_balance_check_is_exact(self):
+        writes = self.text.split("## Writes", 1)[1]
+        self.assertIn("COUNT(DISTINCT s.value_denom) > 1", writes)
+        self.assertNotIn("SUM(s.value_num::numeric / s.value_denom) <> 0", writes)
+
     def test_query_recipes_live_in_reference(self):
         self.assertIn("](references/queries.md)", self.text)
         self.assertNotIn("WITH RECURSIVE path_list", self.text)

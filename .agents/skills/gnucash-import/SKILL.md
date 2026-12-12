@@ -167,7 +167,7 @@ The source account may already hold `n` transactions created by GnuCash schedule
 - Transaction containing a `y` split: change only `n` splits to `c`; do not change its amounts or date.
 - Scheduled `n` transaction with no counterpart on a statement that already covers its date: delete it after the user approves the list. Keep later-dated scheduled transactions, and keep ones whose charge may simply not have posted yet.
 
-List every update and deletion in the review. Put them in a separate SQL file from the inserts, because `validate_sql.py` accepts only inserts. Guard each statement with `reconcile_state = 'n'` and a GUID, require the rollback trial to report no `UPDATE 0` or `DELETE 0`, and after commit confirm that no `n` split remains in the updated transactions and that each still balances.
+List every update and deletion in the review. Put them in a separate SQL file from the inserts, because `validate_sql.py` accepts only inserts. Guard each statement with `reconcile_state = 'n'` and a GUID, write it to fail on an unexpected row count as step 3 of the `gnucash` skill's [Writes](../gnucash/SKILL.md#writes) shows, and after commit confirm that no `n` split remains in the updated transactions and that each still balances.
 
 Pass query values as psql variables and feed the SQL through a quoted heredoc, as the `gnucash` skill's [Queries](../gnucash/SKILL.md#queries) section describes. Never paste statement text or account names into the SQL itself. For example:
 

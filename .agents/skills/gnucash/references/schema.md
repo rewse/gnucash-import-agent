@@ -1,8 +1,8 @@
 # GnuCash PostgreSQL schema reference
 
-Use these fields when import scripts query accounts and generate transactions. GnuCash defines its string columns as `varchar`, while recursive path concatenation produces PostgreSQL `text`.
+Use these fields when querying accounts and transactions or generating SQL that writes them. GnuCash defines its string columns as `varchar`, while recursive path concatenation produces PostgreSQL `text`.
 
-## Fields used by import scripts
+## Fields
 
 ### transactions
 
@@ -38,7 +38,7 @@ Use these fields when import scripts query accounts and generate transactions. G
 | `name` | `varchar(2048)` | Account name |
 | `parent_guid` | `char(32)` | Parent used to build a full path |
 | `commodity_guid` | `char(32)` | Account commodity |
-| `hidden`, `placeholder` | `integer` | Exclude non-posting accounts from the cache |
+| `hidden`, `placeholder` | `integer` | Identify accounts that do not take postings |
 
 ### commodities and prices
 
@@ -67,14 +67,14 @@ Sum account balances with `quantity`, preserving each denominator:
 SELECT SUM(s.quantity_num::numeric / s.quantity_denom)
 FROM splits s
 JOIN accounts a ON s.account_guid = a.guid
-WHERE a.name = '{account_name}';
+WHERE a.name = :'account_name';
 ```
 
 Do not sum raw `value_num` values across transactions with different currencies or denominators.
 
 ## Transactions
 
-Create one transaction and at least two balancing splits. Use `c` on every split when the imported row has been verified against a statement:
+Create one transaction and at least two balancing splits. Use `c` on every split when the transaction has been verified against a statement:
 
 ```sql
 INSERT INTO transactions (guid, currency_guid, num, post_date, enter_date, description)
@@ -116,7 +116,7 @@ FROM path_list
 WHERE path = 'Root Account:Assets:JPY - Current Assets:Prepaid:Suica iPhone';
 ```
 
-Resolve a currency GUID from the database or cache instead of embedding an unverified value:
+Resolve a currency GUID from the database instead of embedding an unverified value:
 
 ```sql
 SELECT guid

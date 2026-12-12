@@ -1,0 +1,66 @@
+from __future__ import annotations
+
+import unittest
+from pathlib import Path
+
+from skill_docs import psql_commands, runs_sql_file
+
+ROOT = Path(__file__).resolve().parents[1]
+SKILL_DIR = ROOT / ".agents/skills/gnucash"
+SKILL = SKILL_DIR / "SKILL.md"
+
+
+class GnuCashSkillDocsTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.text = SKILL.read_text(encoding="utf-8")
+        self.commands = psql_commands(self.text)
+
+    def test_every_psql_command_sets_verified_tls_inline(self):
+        self.assertGreaterEqual(len(self.commands), 3)
+        for command in self.commands:
+            with self.subTest(command=command[:80]):
+                self.assertIn("PGSSLMODE=verify-full ", command)
+                self.assertIn("PGSSLROOTCERT=", command)
+
+    def test_query_commands_are_read_only(self):
+        queries = [command for command in self.commands if not runs_sql_file(command)]
+        self.assertGreaterEqual(len(queries), 1)
+        for command in queries:
+            with self.subTest(command=command[:80]):
+                self.assertIn("default_transaction_read_only=on", command)
+
+    def test_write_commands_are_not_read_only(self):
+        writes = [command for command in self.commands if runs_sql_file(command)]
+        self.assertGreaterEqual(len(writes), 2)
+        for command in writes:
+            with self.subTest(command=command[:80]):
+                self.assertIn("ON_ERROR_STOP=1", command)
+                self.assertNotIn("default_transaction_read_only", command)
+
+    def test_database_item_is_read_by_id(self):
+        self.assertIn("op://gnucash/n4k5eoi3jxo7ynmsfxisls7liu/server", self.text)
+
+    def test_tunnel_access_keeps_host_verification(self):
+        self.assertIn("export PGHOSTADDR=127.0.0.1", self.text)
+
+    def test_skill_is_self_contained(self):
+        documents = [SKILL, *sorted((SKILL_DIR / "references").glob("*.md"))]
+        for document in documents:
+            with self.subTest(document=document.name):
+                text = document.read_text(encoding="utf-8")
+                self.assertNotIn("](../", text)
+                self.assertNotIn("gnucash-import", text)
+
+    def test_frontmatter_names_skill(self):
+        self.assertTrue(self.text.startswith("---\nname: gnucash\ndescription: "))
+
+    def test_agent_links_resolve_to_skill(self):
+        for agent in [".claude", ".kiro"]:
+            link = ROOT / agent / "skills/gnucash"
+            with self.subTest(agent=agent):
+                self.assertTrue(link.is_symlink())
+                self.assertEqual(link.resolve(), SKILL_DIR.resolve())
+
+
+if __name__ == "__main__":
+    unittest.main()

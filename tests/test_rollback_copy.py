@@ -80,9 +80,7 @@ class RollbackCopyTest(unittest.TestCase):
         self.assert_rejected("BEGIN;\nUPDATE t SET a = 1; -- COMMIT;\n")
 
     def test_line_comment_ends_at_carriage_return(self):
-        self.assert_rejected(
-            "BEGIN;\n-- note\rCOMMIT;\nUPDATE t SET a = 1;\nCOMMIT;\n"
-        )
+        self.assert_rejected("BEGIN;\n-- note\rCOMMIT;\nUPDATE t SET a = 1;\nCOMMIT;\n")
 
     def test_literal_containing_comment_marker_is_data(self):
         sql = "BEGIN;\nUPDATE t SET d = '--';\nCOMMIT;\n"
@@ -107,7 +105,9 @@ class RollbackCopyTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / "import.sql"
             destination = Path(directory) / "rollback.sql"
-            source.write_text("BEGIN;\nUPDATE t SET a = 1;\nCOMMIT;\n", encoding="utf-8")
+            source.write_text(
+                "BEGIN;\nUPDATE t SET a = 1;\nCOMMIT;\n", encoding="utf-8"
+            )
             result = subprocess.run(
                 [sys.executable, "-I", str(SCRIPT), str(source), str(destination)],
                 capture_output=True,

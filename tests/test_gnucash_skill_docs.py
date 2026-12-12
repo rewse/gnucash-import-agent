@@ -3,7 +3,8 @@ from __future__ import annotations
 import unittest
 from pathlib import Path
 
-from skill_docs import psql_commands, runs_sql_file
+from skill_docs import psql_commands
+from skill_docs import runs_sql_file
 
 ROOT = Path(__file__).resolve().parents[1]
 SKILL_DIR = ROOT / ".agents/skills/gnucash"

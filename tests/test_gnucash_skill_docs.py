@@ -50,8 +50,13 @@ class GnuCashSkillDocsTest(unittest.TestCase):
         self.assertIn("deleted_guids", writes)
 
     def test_subtree_filter_does_not_use_like_wildcards(self):
-        self.assertNotIn("LIKE :'account_path'", self.text)
-        self.assertIn("left(p.path, length(:'account_path') + 1)", self.text)
+        queries = (SKILL_DIR / "references/queries.md").read_text(encoding="utf-8")
+        self.assertNotIn("LIKE :'account_path'", queries)
+        self.assertIn("left(p.path, length(:'account_path') + 1)", queries)
+
+    def test_query_recipes_live_in_reference(self):
+        self.assertIn("](references/queries.md)", self.text)
+        self.assertNotIn("WITH RECURSIVE path_list", self.text)
 
     def test_skill_is_self_contained(self):
         documents = [SKILL, *sorted((SKILL_DIR / "references").glob("*.md"))]

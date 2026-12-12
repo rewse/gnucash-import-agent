@@ -7,7 +7,7 @@ description: Query and edit the GnuCash PostgreSQL database. Use when looking up
 
 Connect to the GnuCash PostgreSQL database, query its books, and apply occasional hand-written changes. Statement imports have their own skill; when one is running, it decides what to write and this skill covers how to connect and execute.
 
-`skill_dir` below is the directory that contains this file. Read [`references/schema.md`](references/schema.md) before writing a query that goes beyond the examples here, and before writing any SQL that changes data.
+`skill_dir` below is the directory that contains this file. Read [`references/schema.md`](references/schema.md) before writing a query that goes beyond the recipes in [`references/queries.md`](references/queries.md), and before writing any SQL that changes data.
 
 ## Safety Rules
 
@@ -65,84 +65,13 @@ PGOPTIONS='-c default_transaction_read_only=on' \
   PGPASSWORD="$(op read "op://gnucash/n4k5eoi3jxo7ynmsfxisls7liu/password")" psql -X -v ON_ERROR_STOP=1 \
   -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" \
   -v account_path='Expenses:Example' -v start_date='2099-01-01' -v end_date='2099-12-31' <<'SQL'
--- One of the queries below.
+-- A query from references/queries.md.
 SQL
 ```
 
 psql does not substitute variables in a `-c` string, so always use standard input for these queries. Quote each `-v` value in single quotes on the command line; if a value contains a single quote, write it as `'\''`.
 
-Account paths in these queries start below the root account, as in `Expenses:Example`. Ask the user for the account when a request does not name one, or list candidate paths first with the path query.
-
-List account paths, optionally filtered by a substring (`-v pattern='Example'`):
-
-```sql
-WITH RECURSIVE path_list AS (
-  SELECT c.guid, c.name::text AS path, c.account_type, c.hidden, c.placeholder
-  FROM accounts c JOIN accounts r ON r.guid = c.parent_guid
-  WHERE r.account_type = 'ROOT' AND r.name = 'Root Account'
-  UNION ALL
-  SELECT c.guid, p.path || ':' || c.name, c.account_type, c.hidden, c.placeholder
-  FROM accounts c JOIN path_list p ON p.guid = c.parent_guid
-)
-SELECT path, account_type, hidden, placeholder
-FROM path_list
-WHERE path ILIKE '%' || :'pattern' || '%'
-ORDER BY path;
-```
-
-The remaining queries start with the same `path_list` CTE. List an account's transactions over a period, with the other accounts each transaction touches:
-
-```sql
-SELECT t.post_date::date, t.description, s.reconcile_state,
-       s.quantity_num::numeric / s.quantity_denom AS amount,
-       (SELECT string_agg(op.path, ', ' ORDER BY op.path)
-        FROM splits o JOIN path_list op ON op.guid = o.account_guid
-        WHERE o.tx_guid = t.guid AND o.guid <> s.guid) AS other_accounts,
-       t.guid AS tx_guid
-FROM transactions t
-JOIN splits s ON s.tx_guid = t.guid
-JOIN path_list p ON p.guid = s.account_guid
-WHERE p.path = :'account_path'
-  AND t.post_date::date BETWEEN :'start_date' AND :'end_date'
-ORDER BY t.post_date, t.guid;
-```
-
-Find transactions by description (`-v pattern='Example Store'`); add a date range when the result is large:
-
-```sql
-SELECT t.post_date::date, t.description, p.path, s.quantity_num::numeric / s.quantity_denom AS amount, t.guid AS tx_guid
-FROM transactions t
-JOIN splits s ON s.tx_guid = t.guid
-JOIN path_list p ON p.guid = s.account_guid
-WHERE t.description ILIKE '%' || :'pattern' || '%'
-ORDER BY t.post_date, t.guid, p.path;
-```
-
-Total an account and its subaccounts by month, for spending or income trends:
-
-```sql
-SELECT to_char(t.post_date, 'YYYY-MM') AS month, SUM(s.quantity_num::numeric / s.quantity_denom) AS total
-FROM transactions t
-JOIN splits s ON s.tx_guid = t.guid
-JOIN path_list p ON p.guid = s.account_guid
-WHERE (p.path = :'account_path' OR left(p.path, length(:'account_path') + 1) = :'account_path' || ':')
-  AND t.post_date::date BETWEEN :'start_date' AND :'end_date'
-GROUP BY month
-ORDER BY month;
-```
-
-Show an account's balance as of a date (`-v end_date='2099-12-31'`):
-
-```sql
-SELECT SUM(s.quantity_num::numeric / s.quantity_denom) AS balance
-FROM transactions t
-JOIN splits s ON s.tx_guid = t.guid
-JOIN path_list p ON p.guid = s.account_guid
-WHERE p.path = :'account_path'
-  AND t.post_date::date <= :'end_date';
-```
-
-Quantities are in each account's own commodity. Do not add quantities from accounts with different commodities, and do not sum `value_num` across transactions with different currencies; join `commodities` on `accounts.commodity_guid` when the commodity matters. Expense totals are positive and income totals are negative, following GnuCash's sign convention.
+Pick the query from [`references/queries.md`](references/queries.md), which has recipes for account paths, transactions by account or description, monthly totals, balances, and commodities. Account paths there start below the root account, as in `Expenses:Example`.
 
 ## Writes
 

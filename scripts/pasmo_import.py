@@ -24,7 +24,7 @@ from pathlib import Path
 def find_project_root():
     configured_root = os.environ.get("GNUCASH_IMPORT_ROOT")
     candidates = [Path(configured_root)] if configured_root else []
-    candidates.extend([Path.cwd(), Path(__file__).resolve().parent.parent])
+    candidates.append(Path.cwd())
     for candidate in candidates:
         if (candidate / ".agents/skills/gnucash-import").is_dir():
             return candidate

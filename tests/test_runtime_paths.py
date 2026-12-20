@@ -1,5 +1,8 @@
 import ast
 import os
+import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from collections.abc import Callable, Iterator
@@ -80,17 +83,65 @@ class RuntimePathTest(unittest.TestCase):
                     working_directory(cwd_root),
                 ):
                     self.assertEqual(cwd_root.resolve(), resolver().resolve())
-                with patch.dict(os.environ, {}, clear=True), working_directory(base):
-                    self.assertEqual(source_root.resolve(), resolver().resolve())
-
-                missing_source = base / "missing" / "scripts" / target.name
-                missing_resolver = self._resolver(target, missing_source)
+                # The script's own location is never a candidate: a copy under a
+                # shared directory such as /tmp must not trust a planted root.
                 with (
                     patch.dict(os.environ, {}, clear=True),
                     working_directory(base),
-                    self.assertRaises(FileNotFoundError),
+                    self.assertRaisesRegex(FileNotFoundError, "GNUCASH_IMPORT_ROOT"),
                 ):
-                    missing_resolver()
+                    resolver()
+
+    def test_resolvers_do_not_derive_root_from_script_location(self):
+        for target in self._targets():
+            with self.subTest(target=target.name):
+                tree = ast.parse(target.read_text())
+                function = next(
+                    node
+                    for node in tree.body
+                    if isinstance(node, ast.FunctionDef)
+                    and node.name == "find_project_root"
+                )
+                names = {
+                    node.id for node in ast.walk(function) if isinstance(node, ast.Name)
+                }
+                self.assertNotIn("__file__", names)
+
+    def test_copied_scripts_ignore_root_planted_beside_copy(self):
+        environment = {
+            key: value
+            for key, value in os.environ.items()
+            if not key.startswith("GNUCASH_")
+        }
+        for target in self._targets()[:-1]:
+            with (
+                self.subTest(target=target.name),
+                tempfile.TemporaryDirectory() as temporary,
+            ):
+                base = Path(temporary)
+                planted = self._root(base / "planted")
+                references = planted / ".agents/skills/gnucash-import/references"
+                references.mkdir()
+                (references / "account-guid-cache.json").write_text('{"accounts": {}}')
+                (references / "personal.json").write_text("{}")
+                copy = planted / "scripts" / "import.py"
+                copy.parent.mkdir()
+                shutil.copyfile(target, copy)
+                (copy.parent / "raw.txt").write_text("")
+                empty = base / "empty"
+                empty.mkdir()
+
+                result = subprocess.run(
+                    [sys.executable, str(copy), "review"],
+                    capture_output=True,
+                    check=False,
+                    cwd=empty,
+                    env=environment,
+                    text=True,
+                )
+
+                self.assertNotEqual(0, result.returncode)
+                self.assertIn("Cannot find the repository root", result.stderr)
 
 
 if __name__ == "__main__":
